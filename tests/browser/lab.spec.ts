@@ -106,6 +106,82 @@ test('mobile, reduced motion, real photographs and no horizontal overflow', asyn
   }
 })
 
+for (const source of ['sine', 'noise']) {
+  test(`${source} starts without the guitar recording`, async ({ page }) => {
+    let downloads = 0
+    await page.route('**/audio/guitar-f2.flac', route => {
+      downloads++
+      return route.fulfill({ status: 404, body: 'missing' })
+    })
+    await page.goto('./')
+    await page.getByRole('button', { name: 'Switch to English' }).click()
+    await page.getByRole('combobox', { name: 'Sound', exact: true }).selectOption(source)
+    await page.getByRole('button', { name: '▶ Start audio' }).click()
+    await expect(page.getByTestId('measured-response')).toBeVisible()
+    expect(downloads).toBe(0)
+    await page.getByRole('button', { name: 'Stop audio' }).click()
+  })
+}
+
+test('switching to a missing riff preserves playback and permits a retry', async ({ page }) => {
+  let downloads = 0
+  await page.route('**/audio/guitar-f2.flac', route => {
+    downloads++
+    return downloads === 1 ? route.fulfill({ status: 404, body: 'missing' }) : route.continue()
+  })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Switch to English' }).click()
+  const sound = page.getByRole('combobox', { name: 'Sound', exact: true })
+  await sound.selectOption('noise')
+  await page.getByRole('button', { name: '▶ Start audio' }).click()
+  const curve = page.getByTestId('measured-response')
+  await expect(curve).toBeVisible()
+  await sound.selectOption('bass')
+  await expect(page.getByRole('alert')).toContainText('HTTP 404')
+  await expect(sound).toHaveValue('noise')
+  const before = await curve.getAttribute('d')
+  await page.getByRole('button', { name: 'A · Bypass', exact: true }).click()
+  await expect.poll(() => curve.getAttribute('d')).not.toBe(before)
+  await sound.selectOption('bass')
+  await expect(sound).toHaveValue('bass')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await sound.selectOption('guitar')
+  await expect(sound).toHaveValue('guitar')
+  expect(downloads).toBe(2)
+  await page.getByRole('button', { name: 'Stop audio' }).click()
+})
+
+for (const phase of ['startup', 'switch']) {
+  test(`a pending riff can be cancelled during ${phase}`, async ({ page }) => {
+    const sample = '**/audio/guitar-f2.flac'
+    await page.route(sample, () => { /* Keep the request pending until Stop. */ })
+    await page.goto('./')
+    await page.getByRole('button', { name: 'Switch to English' }).click()
+    const sound = page.getByRole('combobox', { name: 'Sound', exact: true })
+    const start = page.getByRole('button', { name: '▶ Start audio' })
+    const stop = page.getByRole('button', { name: 'Stop audio' })
+    const pending = page.waitForRequest(sample)
+    if (phase === 'switch') await sound.selectOption('noise')
+    await start.press('Enter')
+    if (phase === 'switch') await sound.selectOption('guitar')
+    const download = await pending
+    const cancel = phase === 'switch' ? stop : page.getByRole('button', { name: 'Cancel loading' })
+    await expect(cancel).toBeEnabled()
+    const cancelled = page.waitForEvent('requestfailed', request => request === download)
+    if (phase === 'startup') {
+      await expect(cancel).toBeFocused()
+      await page.keyboard.press('Enter')
+    } else await cancel.click()
+    await cancelled
+    await expect(start).toBeEnabled()
+    await sound.selectOption('sine')
+    await start.click()
+    await expect(page.getByTestId('measured-response')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await stop.click()
+  })
+}
+
 test('failed sample download releases startup and can be retried', async ({ page }) => {
   await page.route('**/audio/guitar-f2.flac', route => route.fulfill({ status: 404, body: 'missing' }))
   await page.goto('./')

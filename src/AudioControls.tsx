@@ -1,16 +1,23 @@
 import type { Sound } from './audio'
 import type { Translator } from './ui'
 import { REPO } from './ui'
+export type AudioBusy = 'toggle' | 'sound' | null
 interface Props {
-  t: Translator; audioOn: boolean; busy: boolean; sound: Sound; bypass: boolean; volume: number
+  t: Translator; audioOn: boolean; busy: AudioBusy; sound: Sound; bypass: boolean; volume: number
   onToggle: () => void; onSound: (sound: Sound) => void; onBypass: (value: boolean) => void; onVolume: (value: number) => void
 }
 export function AudioControls({ t, audioOn, busy, sound, bypass, volume, onToggle, onSound, onBypass, onVolume }: Props) {
+  const loading = t('Načítám zvuk…', 'Loading audio…')
+  const action = busy === 'toggle' ? loading
+    : audioOn ? t('Zastavit zvuk', 'Stop audio')
+    : busy === 'sound' ? t('Zrušit načítání', 'Cancel loading')
+    : t('▶ Zapnout zvuk', '▶ Start audio')
   return <section className="listen-strip" aria-label={t('Zvuková ukázka', 'Audio demonstration')}>
     <div className="listen-heading"><h2>{t('Zvukový výstup', 'Audio output')}</h2><p>{t('Přehrávej a měň R, C nebo odbočku výstupu. Filtr reaguje okamžitě.', 'Play, then change R, C or the output tap. The filter responds immediately.')}</p></div>
     <div className="audio-controls">
-      <button className="primary" disabled={busy} onClick={onToggle}>{busy ? t('Načítám zvuk…', 'Loading audio…') : audioOn ? t('Zastavit zvuk', 'Stop audio') : t('▶ Zapnout zvuk', '▶ Start audio')}</button>
-      <label className="select-label">{t('Ukázka', 'Sound')}<select value={sound} onChange={e => onSound(e.target.value as Sound)} disabled={busy}>
+      <button className="primary" aria-disabled={busy === 'toggle'} onClick={busy === 'toggle' ? undefined : onToggle}>{action}</button>
+      <label className="select-label">{t('Ukázka', 'Sound')}<select value={busy === 'sound' ? 'loading' : sound} onChange={e => onSound(e.target.value as Sound)} disabled={busy !== null}>
+        {busy === 'sound' && <option value="loading" disabled>{loading}</option>}
         <option value="guitar">{t('Kytarová nahrávka · riff E2', 'Recorded guitar · E2 riff')}</option>
         <option value="bass">{t('Stejný riff o oktávu níž', 'Same riff one octave lower')}</option>
         <option value="sine">{t('Sinus při zvolené f', 'Sine at selected f')}</option>

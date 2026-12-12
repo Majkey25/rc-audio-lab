@@ -5,8 +5,8 @@ import { AudioView } from './AudioView'
 import { TimeView } from './TimeView'
 import { Explanation } from './Explanation'
 import { AudioEngine } from './audio'
-import { AudioControls } from './AudioControls'
-import type { AudioSettings, Measurement, Sound } from './audio'
+import { AudioControls, type AudioBusy } from './AudioControls'
+import type { AudioSettings, Sound } from './audio'
 import { PRESETS, cutoff, engineering as eng, format, response, timeConstant, transient } from './physics'
 import type { Direction, Tap } from './physics'
 import { REPO } from './ui'
@@ -14,6 +14,9 @@ import type { Language, Translator } from './ui'
 import './App.css'
 
 const samples = (count: number, start: number, end: number) => Array.from({ length: count }, (_, i) => start + (end - start) * i / (count - 1))
+const sinePoints = samples(220, 0, 2)
+const frequencies = samples(250, Math.log10(20), Math.log10(20000)).map(n => 10 ** n)
+const timePoints = samples(201, 0, 5)
 const presetCs = ['Dolní propust, 1,59 kHz', 'Dolní propust, 339 Hz', 'Dolní propust, 72 Hz', 'Vazba, plné basy', 'Vazba, ořezané basy', 'Vazba, výrazná ukázka']
 
 
@@ -26,10 +29,12 @@ function App() {
   const [frequency, setFrequency] = useState(306), [voltage, setVoltage] = useState(5)
   const [direction, setDirection] = useState<Direction>('charging'), [position, setPosition] = useState(1), [playing, setPlaying] = useState(false), [normalized, setNormalized] = useState(false)
   const positionRef = useRef(1), engine = useRef<AudioEngine | null>(null)
-  const [audioOn, setAudioOn] = useState(false), [busy, setBusy] = useState(false), [sound, setSound] = useState<Sound>('guitar'), [bypass, setBypass] = useState(false), [volume, setVolume] = useState(.3)
+  // The ref also holds an engine during cancellable startup. Only publish it to the plot once it plays.
+  const [activeEngine, setActiveEngine] = useState<AudioEngine | null>(null)
+  const audioOn = activeEngine !== null
+  const [busy, setBusy] = useState<AudioBusy>(null), [sound, setSound] = useState<Sound>('guitar'), [bypass, setBypass] = useState(false), [volume, setVolume] = useState(.3)
   const [sampleRate, setSampleRate] = useState<number | null>(null), [error, setError] = useState('')
-  const latestAudio = useRef<AudioSettings>({ resistance, capacitance, sound, frequency, bypass, volume, tap })
-  const [measurement, setMeasurement] = useState<Measurement | null>(null)
+  const latestAudio = useRef<AudioSettings>({ resistance, capacitance, frequency, bypass, volume, tap })
   const audioRequest = useRef(0)
   const circuit = useMemo(() => ({ resistance, capacitance }), [resistance, capacitance])
   const tau = timeConstant(circuit), fc = cutoff(circuit), time = position * tau, state = transient(circuit, voltage, time, direction), hp = response(circuit, frequency, tap), phase = hp.phase ?? 0
@@ -51,39 +56,51 @@ function App() {
     frame = requestAnimationFrame(tick); return () => cancelAnimationFrame(frame)
   }, [playing])
   useEffect(() => { const query = matchMedia('(prefers-reduced-motion: reduce)'); const stop = () => { if (query.matches) setPlaying(false) }; const hide = () => { if (document.hidden) setPlaying(false) }; query.addEventListener('change', stop); document.addEventListener('visibilitychange', hide); return () => { query.removeEventListener('change', stop); document.removeEventListener('visibilitychange', hide) } }, [])
-  useEffect(() => { latestAudio.current = { ...circuit, sound, frequency, bypass, volume, tap }; engine.current?.update(latestAudio.current) }, [circuit, sound, frequency, bypass, volume, tap])
-  useEffect(() => {
-    if (!audioOn) return
-    const timer = setInterval(() => setMeasurement(engine.current?.measure() ?? null), 120)
-    return () => clearInterval(timer)
-  }, [audioOn])
+  useEffect(() => { latestAudio.current = { ...circuit, frequency, bypass, volume, tap }; engine.current?.update(latestAudio.current) }, [circuit, frequency, bypass, volume, tap])
   useEffect(() => () => { audioRequest.current++; void engine.current?.stop() }, [])
+
+  async function changeSound(next: Sound) {
+    setError('')
+    if (!engine.current) { setSound(next); return }
+    const request = ++audioRequest.current
+    setBusy('sound')
+    try {
+      await engine.current.setSound(next)
+      if (request === audioRequest.current) setSound(next)
+    } catch (cause) {
+      if (request === audioRequest.current) setError(cause instanceof Error ? cause.message : 'Audio error')
+    } finally { if (request === audioRequest.current) setBusy(null) }
+  }
 
   async function toggleAudio() {
     const request = ++audioRequest.current
-    setBusy(true); setError('')
+    setBusy('toggle'); setError('')
     try {
       if (engine.current) {
         const old = engine.current; engine.current = null
-        await old.stop(); setAudioOn(false)
+        setActiveEngine(null); await old.stop()
       } else {
         const next = await AudioEngine.create(latestAudio.current)
         if (request !== audioRequest.current) { await next.stop(); return }
         engine.current = next
         next.update(latestAudio.current)
-        await next.start()
-        setSampleRate(next.sampleRate); setAudioOn(true)
+        setBusy('sound')
+        await next.start(sound)
+        if (request !== audioRequest.current) return
+        setSampleRate(next.sampleRate); setActiveEngine(next)
       }
     } catch (cause) {
+      if (request !== audioRequest.current) return
+      setBusy('toggle')
       if (engine.current) { await engine.current.stop(); engine.current = null }
-      setAudioOn(false); setError(cause instanceof Error ? cause.message : 'Audio error')
-    } finally { if (request === audioRequest.current) setBusy(false) }
+      setActiveEngine(null); setError(cause instanceof Error ? cause.message : 'Audio error')
+    } finally { if (request === audioRequest.current) setBusy(null) }
   }
 
-  const sinePoints = samples(220, 0, 2)
-  const frequencies = samples(250, Math.log10(20), Math.log10(20000)).map(n => 10 ** n)
   const normalizePlot = normalized && voltage > 0
-  const timeStates = samples(201, 0, 5).map(n => ({ n, ...transient(circuit, normalizePlot ? 1 : voltage, n * tau, direction) }))
+  const timeStates = useMemo(() => mode === 'time'
+    ? timePoints.map(n => ({ n, ...transient(circuit, normalizePlot ? 1 : voltage, n * tau, direction) }))
+    : [], [mode, circuit, normalizePlot, voltage, tau, direction])
   const scale = normalizePlot ? 1 : voltage || 1
 
   return <>
@@ -150,9 +167,9 @@ function App() {
             </div>
             <Circuit t={t} tap={tap} r={resistance} c={capacitance} audio={mode === 'audio'} charge={voltage ? state.uc / voltage : 0} current={state.current} voltage={voltage} discharging={direction === 'discharging'} onResistanceChange={r => changeCircuit(r, capacitance)}/>
           </div>
-          <AudioControls t={t} audioOn={audioOn} busy={busy} sound={sound} bypass={bypass} volume={volume} onToggle={() => void toggleAudio()} onSound={setSound} onBypass={setBypass} onVolume={setVolume}/>
+          <AudioControls t={t} audioOn={audioOn} busy={busy} sound={sound} bypass={bypass} volume={volume} onToggle={() => void toggleAudio()} onSound={next => void changeSound(next)} onBypass={setBypass} onVolume={setVolume}/>
           {mode === 'audio'
-            ? <AudioView t={t} circuit={circuit} tap={tap} frequency={frequency} fc={fc} hp={hp} phase={phase} sampleRate={sampleRate} sinePoints={sinePoints} frequencies={frequencies} measurement={measurement} audioOn={audioOn}/>
+            ? <AudioView t={t} circuit={circuit} tap={tap} frequency={frequency} fc={fc} hp={hp} phase={phase} sampleRate={sampleRate} sinePoints={sinePoints} frequencies={frequencies} engine={activeEngine}/>
             : <TimeView t={t} resistance={resistance} capacitance={capacitance} voltage={voltage} direction={direction} normalized={normalizePlot} tau={tau} time={time} position={position} playing={playing} state={state} timeStates={timeStates} scale={scale} onSeek={seek} onPlayPause={playPause}/>}
         </section>
         <Explanation t={t} tap={tap} mode={mode} direction={direction} frequency={frequency} resistance={resistance} capacitance={capacitance} voltage={voltage} position={position} tau={tau} fc={fc} hp={hp} phase={phase} state={state}/>

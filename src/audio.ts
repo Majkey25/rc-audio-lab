@@ -2,7 +2,7 @@ import { audioCoefficients } from './physics'
 import type { Circuit, Tap } from './physics'
 
 export type Sound = 'guitar' | 'bass' | 'sine' | 'noise'
-export interface AudioSettings extends Circuit { sound: Sound; frequency: number; bypass: boolean; volume: number; tap: Tap }
+export interface AudioSettings extends Circuit { frequency: number; bypass: boolean; volume: number; tap: Tap }
 export interface Measurement { frequencies: Float32Array<ArrayBuffer>; gainDb: Float32Array<ArrayBuffer> }
 
 // Without a usable output device Firefox never settles resume(), which would leave the UI stuck on "loading".
@@ -62,34 +62,18 @@ export class AudioEngine {
   private source: AudioBufferSourceNode | OscillatorNode | null = null
   private master: GainNode
   private input: GainNode
-  private dry: AnalyserNode
-  private wet: AnalyserNode
-  private dryBins: Float32Array<ArrayBuffer>
-  private wetBins: Float32Array<ArrayBuffer>
-  private frequencies: Float32Array<ArrayBuffer>
-  private guitar: AudioBuffer
-  private bass: AudioBuffer
-  private noise: AudioBuffer
+  private riffs?: { guitar: AudioBuffer; bass: AudioBuffer }
+  private noise?: AudioBuffer
   private settings: AudioSettings
-  private stopped = false
+  private readonly lifetime = new AbortController()
 
-  private constructor(context: AudioContext, processor: AudioWorkletNode, guitar: AudioBuffer, bass: AudioBuffer, settings: AudioSettings) {
+  private constructor(context: AudioContext, processor: AudioWorkletNode, settings: AudioSettings) {
     this.context = context; this.processor = processor; this.settings = settings
-    this.guitar = guitar; this.bass = bass; this.noise = makeNoise(context)
     this.master = context.createGain()
     this.master.gain.value = 0
     this.input = context.createGain()
-    this.dry = context.createAnalyser(); this.wet = context.createAnalyser()
-    for (const analyser of [this.dry, this.wet]) { analyser.fftSize = 4096; analyser.smoothingTimeConstant = .82 }
-    this.dryBins = new Float32Array(this.dry.frequencyBinCount)
-    this.wetBins = new Float32Array(this.wet.frequencyBinCount)
-    this.frequencies = new Float32Array(this.dry.frequencyBinCount)
-    for (let bin = 0; bin < this.frequencies.length; bin++) this.frequencies[bin] = bin * context.sampleRate / this.dry.fftSize
-    this.input.connect(this.dry)
     this.input.connect(processor)
-    processor.connect(this.wet)
     processor.connect(this.master).connect(context.destination)
-    this.setSound(settings)
     this.applyFilter(settings, 0)
   }
 
@@ -99,15 +83,9 @@ export class AudioEngine {
       audioCoefficients({ resistance: 10000, capacitance: 1e-9 }, context.sampleRate)
       if (context.sampleRate <= 40000) throw new Error('Audio requires a sample rate above 40 kHz.')
       await resumeAudio(context)
-      const response = await fetch(`${import.meta.env.BASE_URL}audio/guitar-f2.flac`)
-      if (!response.ok) throw new Error(`Guitar sample could not load: HTTP ${response.status}.`)
-      const [sample] = await Promise.all([
-        response.arrayBuffer().then(data => context.decodeAudioData(data)),
-        context.audioWorklet.addModule(`${import.meta.env.BASE_URL}rc-processor.js`),
-      ])
+      await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}rc-processor.js`)
       const processor = new AudioWorkletNode(context, 'rc-highpass', { outputChannelCount: [1] })
-      const [guitar, bass] = await Promise.all([makeRiff(sample, 0), makeRiff(sample, -12)])
-      return new AudioEngine(context, processor, guitar, bass, settings)
+      return new AudioEngine(context, processor, settings)
     } catch (cause) {
       void context.close().catch(error => console.warn('Audio context cleanup failed.', error))
       throw cause
@@ -127,59 +105,103 @@ export class AudioEngine {
     set('b0', b0); set('b1', b1); set('a1', a1); set('mix', settings.bypass ? 0 : 1)
   }
 
-  private setSound(settings: AudioSettings) {
-    this.source?.stop(); this.source?.disconnect()
-    if (settings.sound === 'sine') {
-      const oscillator = this.context.createOscillator()
-      oscillator.frequency.value = settings.frequency
-      this.source = oscillator
-    } else {
-      const source = this.context.createBufferSource()
-      source.buffer = settings.sound === 'guitar' ? this.guitar : settings.sound === 'bass' ? this.bass : this.noise
-      source.loop = true
-      this.source = source
-    }
-    this.source.connect(this.input)
-    this.source.start()
+  private async loadRiffs() {
+    const { signal } = this.lifetime
+    const response = await fetch(`${import.meta.env.BASE_URL}audio/guitar-f2.flac`, { signal })
+    if (!response.ok) throw new Error(`Guitar sample could not load: HTTP ${response.status}.`)
+    const sample = await this.context.decodeAudioData(await response.arrayBuffer())
+    signal.throwIfAborted()
+    const [guitar, bass] = await Promise.all([makeRiff(sample, 0), makeRiff(sample, -12)])
+    return { guitar, bass }
   }
 
-  async start() {
+  async setSound(sound: Sound) {
+    let next: AudioBufferSourceNode | OscillatorNode
+    if (sound === 'sine') {
+      const oscillator = this.context.createOscillator()
+      oscillator.frequency.value = this.settings.frequency
+      next = oscillator
+    } else {
+      let buffer: AudioBuffer
+      if (sound === 'noise') {
+        this.noise ??= makeNoise(this.context)
+        buffer = this.noise
+      } else {
+        this.riffs ??= await this.loadRiffs()
+        this.lifetime.signal.throwIfAborted()
+        buffer = this.riffs[sound]
+      }
+      const source = this.context.createBufferSource()
+      source.buffer = buffer
+      source.loop = true
+      next = source
+    }
+    next.connect(this.input)
+    next.start()
+    this.source?.stop(); this.source?.disconnect()
+    this.source = next
+  }
+
+  async start(sound: Sound) {
+    await this.setSound(sound)
     await resumeAudio(this.context)
+    this.lifetime.signal.throwIfAborted()
     this.master.gain.setTargetAtTime(this.settings.volume * .4, this.context.currentTime, .02)
   }
 
   update(settings: AudioSettings) {
-    if (this.stopped) return
+    if (this.lifetime.signal.aborted) return
     const time = this.context.currentTime
     this.applyFilter(settings, .012)
-    this.master.gain.setTargetAtTime(settings.volume * .4, time, .015)
-    if (settings.sound !== this.settings.sound) this.setSound(settings)
-    else if (this.source instanceof OscillatorNode) this.source.frequency.setTargetAtTime(settings.frequency, time, .015)
+    if (this.source) this.master.gain.setTargetAtTime(settings.volume * .4, time, .015)
+    if (this.source instanceof OscillatorNode) this.source.frequency.setTargetAtTime(settings.frequency, time, .015)
     this.settings = settings
   }
 
-  // Measured magnitude response of the running audio path: output spectrum minus input spectrum, per FFT bin.
-  measure(floorDb = -95): Measurement {
-    this.dry.getFloatFrequencyData(this.dryBins)
-    this.wet.getFloatFrequencyData(this.wetBins)
-    const frequencies: number[] = [], gainDb: number[] = []
-    for (let bin = 1; bin < this.dryBins.length; bin++) {
-      const frequency = this.frequencies[bin]
-      if (frequency < 20 || frequency > 20000) continue
-      if (!Number.isFinite(this.dryBins[bin]) || !Number.isFinite(this.wetBins[bin]) || this.dryBins[bin] < floorDb) continue
-      frequencies.push(frequency)
-      gainDb.push(this.wetBins[bin] - this.dryBins[bin])
+  watchSpectrum(report: (measurement: Measurement) => void, floorDb = -95) {
+    const { signal } = this.lifetime
+    if (signal.aborted) return
+    // Fresh analysers keep the previous filter's smoothing history out of the first frame after a pause.
+    const dry = this.context.createAnalyser(), wet = this.context.createAnalyser()
+    for (const analyser of [dry, wet]) { analyser.fftSize = 4096; analyser.smoothingTimeConstant = .82 }
+    const dryBins = new Float32Array(dry.frequencyBinCount), wetBins = new Float32Array(wet.frequencyBinCount)
+    const binWidth = this.context.sampleRate / dry.fftSize
+    this.input.connect(dry)
+    this.processor.connect(wet)
+
+    // Measured magnitude response of the running audio path: output spectrum minus input spectrum, per FFT bin.
+    const timer = setInterval(() => {
+      dry.getFloatFrequencyData(dryBins)
+      wet.getFloatFrequencyData(wetBins)
+      const frequencies: number[] = [], gainDb: number[] = []
+      for (let bin = 1; bin < dryBins.length; bin++) {
+        const frequency = bin * binWidth
+        if (frequency < 20 || frequency > 20000) continue
+        if (!Number.isFinite(dryBins[bin]) || !Number.isFinite(wetBins[bin]) || dryBins[bin] < floorDb) continue
+        frequencies.push(frequency)
+        gainDb.push(wetBins[bin] - dryBins[bin])
+      }
+      report({ frequencies: Float32Array.from(frequencies), gainDb: Float32Array.from(gainDb) })
+    }, 120)
+    const stop = () => {
+      clearInterval(timer)
+      this.input.disconnect(dry)
+      this.processor.disconnect(wet)
     }
-    return { frequencies: Float32Array.from(frequencies), gainDb: Float32Array.from(gainDb) }
+    signal.addEventListener('abort', stop, { once: true })
+    return () => {
+      if (signal.aborted) return
+      signal.removeEventListener('abort', stop)
+      stop()
+    }
   }
 
   async stop() {
-    if (this.stopped) return
-    this.stopped = true
+    if (this.lifetime.signal.aborted) return
+    this.lifetime.abort()
     this.source?.stop(); this.source?.disconnect()
     this.processor.port.postMessage('stop')
     this.processor.disconnect(); this.master.disconnect(); this.input.disconnect()
-    this.dry.disconnect(); this.wet.disconnect()
     await this.context.close()
   }
 }

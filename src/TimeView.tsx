@@ -1,6 +1,6 @@
 import { Plot } from './Plot'
-import { engineering as eng, format } from './physics'
-import type { Direction, transient } from './physics'
+import { engineering as eng, format, transient } from './physics'
+import type { Direction } from './physics'
 import type { Translator } from './ui'
 
 const BLUE = '#2675cd', RUST = '#c4582e'
@@ -27,6 +27,13 @@ interface Props {
 }
 
 export function TimeView({ t, resistance, capacitance, voltage, direction, normalized, tau, time, position, playing, state, timeStates, scale, onSeek, onPlayPause }: Props) {
+  function curve(read: (sample: State) => number) {
+    return {
+      points: timeStates.map<[number, number]>(s => [s.n, read(s)]),
+      valueAt: (n: number) => read(transient({ resistance, capacitance }, normalized ? 1 : voltage, n * tau, direction)),
+    }
+  }
+
   return <>
     <div className="transport">
       <button className="primary" onClick={onPlayPause}>{playing ? t('Pozastavit', 'Pause') : t('Spustit děj', 'Play transition')}</button>
@@ -47,8 +54,8 @@ export function TimeView({ t, resistance, capacitance, voltage, direction, norma
           t={t}
           title={t('Napětí na C a R', 'Voltages across C and R')}
           traces={[
-            { name: 'uC', color: BLUE, points: timeStates.map(s => [s.n, s.uc]) },
-            { name: 'uR', color: RUST, points: timeStates.map(s => [s.n, s.ur]) },
+            { name: 'uC', color: BLUE, ...curve(s => s.uc) },
+            { name: 'uR', color: RUST, ...curve(s => s.ur) },
           ]}
           xDomain={[0, 5]}
           yDomain={[direction === 'charging' ? 0 : -scale, scale]}
@@ -70,7 +77,7 @@ export function TimeView({ t, resistance, capacitance, voltage, direction, norma
         <Plot
           t={t}
           title={t('Proud během přechodu', 'Transition current')}
-          traces={[{ name: 'i', color: RUST, points: timeStates.map(s => [s.n, normalized ? s.current * resistance : s.current * 1e6]) }]}
+          traces={[{ name: 'i', color: RUST, ...curve(s => normalized ? s.current * resistance : s.current * 1e6) }]}
           xDomain={[0, 5]}
           yDomain={direction === 'charging' ? [0, normalized ? 1 : scale / resistance * 1e6] : [-(normalized ? 1 : scale / resistance * 1e6), 0]}
           xTicks={[0, 1, 2, 3, 4, 5]}
