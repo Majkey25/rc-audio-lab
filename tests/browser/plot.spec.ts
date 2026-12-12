@@ -38,13 +38,15 @@ test('inspection follows the rendered grid and keyboard without retuning the cir
   await page.getByRole('button', { name: 'Switch to English' }).click()
   const plot = page.locator('.plot').filter({ hasText: 'Frequency [Hz] · logarithmic' })
   await plot.scrollIntoViewIfNeeded()
-  const tick = await plot.locator('line.gridline').nth(3).evaluate(line => {
-    const { x, y, height } = line.getBoundingClientRect()
-    return { x, y: y + height / 2 }
-  })
-  await page.mouse.move(tick.x, tick.y)
-  const pointer = await plot.locator('.hoverline').evaluate(line => line.getBoundingClientRect().x)
-  expect(Math.abs(pointer - tick.x)).toBeLessThanOrEqual(1)
+  // Firefox includes the stroke in SVG bounds. The grid and pointer use different stroke widths.
+  const center = (line: Element) => {
+    const { x, y, width, height } = line.getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2 }
+  }
+  const tick = await plot.locator('line.gridline').nth(3).evaluate(center)
+  await page.mouse.move(Math.round(tick.x), tick.y)
+  const pointer = await plot.locator('.hoverline').evaluate(center)
+  expect(Math.abs(pointer.x - tick.x)).toBeLessThanOrEqual(1)
   const probe = plot.getByRole('slider', { name: /Magnitude response/ })
   await probe.press('Home')
   await expect(probe).toHaveAttribute('aria-valuenow', '20')
