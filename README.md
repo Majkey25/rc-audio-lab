@@ -21,6 +21,21 @@ Two analysers, one before the filter and one after it, estimate the response of 
 
 Audio uses one first-order recursive filter in an `AudioWorklet`. Its coefficients come from a bilinear transform prewarped at the analog cutoff. Parameter changes are smoothed without replacing filter nodes. The analog and digital responses agree at the cutoff; frequency warping is visible in the dashed digital trace. A/B keeps input gain unchanged, so attenuation remains audible.
 
+## A listening experiment
+
+Set R to 1 kΩ and C to 1 µF. The time constant is 1 ms, so the cutoff is about 159 Hz. Double R and the cutoff falls to about 80 Hz. Listen for more low end in the filtered signal.
+
+```mermaid
+flowchart TD
+    Source["Noise or guitar"] --> Before["Input analyser"]
+    Before --> Filter["High-pass across R"]
+    Filter --> After["Output analyser"]
+    Before --> Compare["Compare levels by frequency"]
+    After --> Compare
+```
+
+The calculation uses `fc = 1 / (2πRC)`. Try white noise first because it supplies energy across the spectrum. With the guitar, a quiet frequency band can give a poor estimate. Compare [the analytical model](src/physics.ts), [the audio graph](src/audio.ts) and [the sample processor](public/rc-processor.js).
+
 ## Run locally
 
 Use **Node.js 24 or newer** and npm. No backend, API keys or database are required.
