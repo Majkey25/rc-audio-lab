@@ -23,12 +23,13 @@ Audio uses one first-order recursive filter in an `AudioWorklet`. Its coefficien
 
 ## A listening experiment
 
-Set R to 1 kΩ and C to 1 µF. The time constant is 1 ms, so the cutoff is about 159 Hz. Double R and the cutoff falls to about 80 Hz. Listen for more low end in the filtered signal.
+Select **resistor · high-pass** and **B · Filtered**. Set R to 10 kΩ and C to 100 nF. The time constant is 1 ms, so the cutoff is about 159 Hz. Raise R to about 20 kΩ and the cutoff falls to about 80 Hz. Listen for more low end in the filtered signal.
 
 ```mermaid
 flowchart TD
-    Source["Noise or guitar"] --> Before["Input analyser"]
-    Before --> Filter["High-pass across R"]
+    Source["Noise or guitar"] --> Input["Input"]
+    Input --> Before["Input analyser"]
+    Input --> Filter["High-pass across R"]
     Filter --> After["Output analyser"]
     Before --> Compare["Compare levels by frequency"]
     After --> Compare
