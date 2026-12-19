@@ -81,6 +81,10 @@ The model uses an ideal voltage source, resistor and capacitor. It excludes leak
 
 The accompanying Czech report uses numbered references and declares AI assistance in text, analysis, implementation and document preparation. It is a credit project, not a bachelor/master thesis or a claim of laboratory measurement.
 
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
+
 ## License
 
 Original application code is available under the [MIT License](LICENSE). Component photographs retain their respective CC BY-SA licenses. The guitar recording is CC0. These licenses do not transfer rights to the UTB template/branding or third-party publications. See [media credits](docs/references.md#photographs).
