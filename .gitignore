@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 dist
+public/filter.wasm
 dist-ssr
 *.local
 test-results/

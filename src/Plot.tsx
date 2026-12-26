@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { createSignal, createMemo } from 'solid-js'
 import { format } from './physics'
 import type { Translator } from './ui'
 
@@ -13,38 +13,38 @@ interface Props {
   xLabel: string; yLabel: string; xTicks: number[]; yTicks: number[]
   log?: boolean; marker?: number; markerLabel?: string; cursor?: number
 }
-export function Plot({ t, title, traces, xDomain, yDomain, xLabel, yLabel, xTicks, yTicks, log, marker, markerLabel, cursor }: Props) {
-  const [selection, setSelection] = useState<number | null>(null)
-  const [hover, setHover] = useState<number | null>(null)
-  const position = hover ?? selection
-  const width = 440, height = 250, left = 60, right = 28, top = marker === undefined ? 22 : 32, bottom = 44
-  const transform = (v: number) => log ? Math.log10(v) : v
-  const start = transform(xDomain[0]), span = transform(xDomain[1]) - start
-  const fraction = (v: number) => (transform(v) - start) / span
+export function Plot(props: Props) {
+  const [selection, setSelection] = createSignal<number | null>(null)
+  const [hover, setHover] = createSignal<number | null>(null)
+  const position = () => hover() ?? selection()
+  const width = 440, height = 250, left = 60, right = 28, top = () => props.marker === undefined ? 22 : 32, bottom = 44
+  const transform = (v: number) => props.log ? Math.log10(v) : v
+  const start = () => transform(props.xDomain[0]), span = () => transform(props.xDomain[1]) - start()
+  const fraction = (v: number) => (transform(v) - start()) / span()
   const x = (v: number) => left + fraction(v) * (width - left - right)
-  const y = (v: number) => top + (yDomain[1] - Math.max(yDomain[0], Math.min(yDomain[1], v))) / (yDomain[1] - yDomain[0]) * (height - top - bottom)
+  const y = (v: number) => top() + (props.yDomain[1] - Math.max(props.yDomain[0], Math.min(props.yDomain[1], v))) / (props.yDomain[1] - props.yDomain[0]) * (height - top() - bottom)
 
   function valueAt(ratio: number) {
-    if (ratio <= 0) return xDomain[0]
-    if (ratio >= 1) return xDomain[1]
-    const scaled = start + ratio * span
-    return log ? 10 ** scaled : scaled
+    if (ratio <= 0) return props.xDomain[0]
+    if (ratio >= 1) return props.xDomain[1]
+    const scaled = start() + ratio * span()
+    return props.log ? 10 ** scaled : scaled
   }
 
-  const hint = t('Hodnoty zjistíš dotykem, myší nebo šipkami.', 'Tap, hover or use arrow keys to inspect values.')
-  const initial = cursor ?? xDomain[0]
-  const value = position === null ? initial : valueAt(position)
-  const readout = position === null ? null : `${format(value)}${log ? ' Hz' : ''} · ` + traces.map(trace => {
-    const reading = trace.valueAt(value)
-    return `${trace.name}: ${reading === undefined ? t('bez dat', 'no data') : format(reading)}`
-  }).join(' · ')
+  const hint = () => props.t('Hodnoty zjistíš dotykem, myší nebo šipkami.', 'Tap, hover or use arrow keys to inspect values.')
+  const initial = () => props.cursor ?? props.xDomain[0]
+  const value = () => position() === null ? initial() : valueAt(position()!)
+  const readout = createMemo(() => position() === null ? null : `${format(value())}${props.log ? ' Hz' : ''} · ` + props.traces.map(trace => {
+    const reading = trace.valueAt(value())
+    return `${trace.name}: ${reading === undefined ? props.t('bez dat', 'no data') : format(reading)}`
+  }).join(' · '))
 
   function select(ratio: number | null) {
     setHover(null)
     setSelection(ratio)
   }
 
-  function inspect(event: PointerEvent<SVGSVGElement>) {
+  function inspect(event: PointerEvent & { currentTarget: SVGSVGElement }) {
     // The height limit can leave empty space on either side of the SVG viewBox.
     const matrix = event.currentTarget.getScreenCTM()
     if (!matrix) return
@@ -54,15 +54,15 @@ export function Plot({ t, title, traces, xDomain, yDomain, xLabel, yLabel, xTick
     else setHover(ratio)
   }
 
-  return <figure className="plot">
-    <svg viewBox={`0 0 ${width} ${height}`} role="slider" tabIndex={0} aria-label={`${title}. ${xLabel}; ${yLabel}.`} aria-description={hint}
-      aria-valuemin={xDomain[0]} aria-valuemax={xDomain[1]} aria-valuenow={value} aria-valuetext={readout ?? undefined}
+  return <figure class="plot">
+    <svg viewBox={`0 0 ${width} ${height}`} role="slider" tabindex={0} aria-label={`${props.title}. ${props.xLabel}; ${props.yLabel}.`} aria-description={hint()}
+      aria-valuemin={props.xDomain[0]} aria-valuemax={props.xDomain[1]} aria-valuenow={value()} aria-valuetext={readout() ?? undefined}
       onPointerDown={inspect} onPointerMove={inspect}
       onPointerLeave={() => setHover(null)}
       onPointerCancel={() => select(null)} onBlur={() => select(null)}
-      onFocus={() => setSelection(current => current ?? fraction(initial))}
+      onFocus={() => setSelection(current => current ?? fraction(initial()))}
       onKeyDown={event => {
-        const current = position ?? fraction(initial), step = 1 / (traces[0].points.length - 1)
+        const current = position() ?? fraction(initial()), step = 1 / (props.traces[0].points.length - 1)
         let next: number
         switch (event.key) {
           case 'Home': next = 0; break
@@ -74,26 +74,26 @@ export function Plot({ t, title, traces, xDomain, yDomain, xLabel, yLabel, xTick
         event.preventDefault()
         select(Math.max(0, Math.min(1, next)))
       }}>
-      {xTicks.map(tick => <g key={tick}>
-        <line className="gridline" x1={x(tick)} y1={top} x2={x(tick)} y2={height - bottom} />
-        <text x={x(tick)} y={height - bottom + 17} textAnchor="middle">{log && tick >= 1000 ? `${format(tick / 1000)}k` : format(tick)}</text>
+      {props.xTicks.map(tick => <g>
+        <line class="gridline" x1={x(tick)} y1={top()} x2={x(tick)} y2={height - bottom} />
+        <text x={x(tick)} y={height - bottom + 17} text-anchor="middle">{props.log && tick >= 1000 ? `${format(tick / 1000)}k` : format(tick)}</text>
       </g>)}
-      {yTicks.map(t => <g key={t}><line className="gridline" x1={left} y1={y(t)} x2={width - right} y2={y(t)} /><text x={left - 12} y={y(t) + 4} textAnchor="end">{format(t)}</text></g>)}
-      {traces.map(trace => <path key={trace.name} data-testid={trace.id}
+      {props.yTicks.map(tick => <g><line class="gridline" x1={left} y1={y(tick)} x2={width - right} y2={y(tick)} /><text x={left - 12} y={y(tick) + 4} text-anchor="end">{format(tick)}</text></g>)}
+      {props.traces.map(trace => <path data-testid={trace.id}
         d={trace.points.map(([px, py, breakBefore], i) => `${!i || breakBefore ? 'M' : 'L'}${x(px).toFixed(2)},${y(py).toFixed(2)}`).join(' ')}
-        fill="none" stroke={trace.color} strokeWidth="2.3" strokeDasharray={trace.dashed ? '6 4' : undefined} />)}
-      {marker !== undefined && marker >= xDomain[0] && marker <= xDomain[1] && <g>
-        <line className="marker" x1={x(marker)} x2={x(marker)} y1={top} y2={height - bottom} />
-        <text className="marker-label" x={x(marker)} y={top / 2} textAnchor="middle">{markerLabel}</text>
+        fill="none" stroke={trace.color} stroke-width="2.3" stroke-dasharray={trace.dashed ? '6 4' : undefined} />)}
+      {props.marker !== undefined && props.marker >= props.xDomain[0] && props.marker <= props.xDomain[1] && <g>
+        <line class="marker" x1={x(props.marker!)} x2={x(props.marker!)} y1={top()} y2={height - bottom} />
+        <text class="marker-label" x={x(props.marker!)} y={top() / 2} text-anchor="middle">{props.markerLabel}</text>
       </g>}
-      {cursor !== undefined && <line className="cursor" x1={x(cursor)} x2={x(cursor)} y1={top} y2={height - bottom} />}
-      {position !== null && <line className="hoverline" x1={x(value)} x2={x(value)} y1={top} y2={height - bottom} />}
-      <text x={width / 2} y={height - 6} textAnchor="middle">{xLabel}</text>
-      <text transform={`translate(17 ${height / 2}) rotate(-90)`} textAnchor="middle">{yLabel}</text>
+      {props.cursor !== undefined && <line class="cursor" x1={x(props.cursor!)} x2={x(props.cursor!)} y1={top()} y2={height - bottom} />}
+      {position() !== null && <line class="hoverline" x1={x(value())} x2={x(value())} y1={top()} y2={height - bottom} />}
+      <text x={width / 2} y={height - 6} text-anchor="middle">{props.xLabel}</text>
+      <text transform={`translate(17 ${height / 2}) rotate(-90)`} text-anchor="middle">{props.yLabel}</text>
     </svg>
     <figcaption>
-      <span className="legend">{traces.map(trace => <span key={trace.name}><i style={{ borderColor: trace.color, borderTopStyle: trace.dashed ? 'dashed' : 'solid' }} />{trace.name}</span>)}</span>
-      <span className="plot-readout">{readout ?? hint}</span>
+      <span class="legend">{props.traces.map(trace => <span><i style={{ 'border-color': trace.color, 'border-top-style': trace.dashed ? 'dashed' : 'solid' }} />{trace.name}</span>)}</span>
+      <span class="plot-readout">{readout() ?? hint()}</span>
     </figcaption>
   </figure>
 }

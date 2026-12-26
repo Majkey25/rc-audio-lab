@@ -14,7 +14,7 @@ Show what changes at the predicted cutoff and on either side. Use a generated si
 
 ### Project-specific checks and constraints
 
-Use Node.js 24 or newer. Install with `npm ci`.
+Use Node.js 24 or newer and stable Rust with Rust 2024 support. Run `rustup target add wasm32-unknown-unknown` and `npm ci`.
 
 Keep changes focused and preserve the RC model's assumptions. New formulas need a derivation or a primary source and a numerical test. UI changes must work in Czech and English and remain operable by keyboard.
 

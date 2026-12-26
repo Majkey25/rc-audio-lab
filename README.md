@@ -19,7 +19,7 @@ Two analysers, one before the filter and one after it, estimate the response of 
 - Select **Charging & energy** to inspect capacitor voltage, resistor voltage, current and energy. Pause, scrub time or jump directly to τ. Discharging retains the same voltage/current references, so resistor voltage and current are negative.
 - Open the component details for photographs and their credits. Keyboard arrows operate both sliders and the rotary control.
 
-Audio uses one first-order recursive filter in an `AudioWorklet`. Its coefficients come from a bilinear transform prewarped at the analog cutoff. Parameter changes are smoothed without replacing filter nodes. The analog and digital responses agree at the cutoff; frequency warping is visible in the dashed digital trace. A/B keeps input gain unchanged, so attenuation remains audible.
+Solid 2 and TypeScript keep the controls, circuit and plots in sync. An `AudioWorklet` runs the first-order recursive filter. Rust processes each 128-frame block in WebAssembly using preallocated buffers. The same worklet uses JavaScript if WebAssembly is unavailable or the browser requests a different block size. Its coefficients come from a bilinear transform prewarped at the analog cutoff. Parameter changes are smoothed without replacing filter nodes. The analog and digital responses agree at the cutoff; frequency warping is visible in the dashed digital trace. A/B keeps input gain unchanged, so attenuation remains audible.
 
 ## A listening experiment
 
@@ -39,14 +39,15 @@ The calculation uses `fc = 1 / (2πRC)`. Try white noise first because it suppli
 
 ## Run locally
 
-Use **Node.js 24 or newer** and npm. No backend, API keys or database are required.
+Use **Node.js 24 or newer**, npm and a stable Rust toolchain with Rust 2024 support. No backend, API keys or database are required.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite, including `/rc-audio-lab/`.
+Open the URL printed by Vite, including `/rc-audio-lab/`. Both `dev` and `build` compile `src/filter.rs` with `rustc`. After editing Rust during a development session, run `npm run build:wasm` and reload the page.
 
 ```sh
 npm run check
@@ -54,7 +55,7 @@ npx playwright install chromium firefox
 npm run test:e2e
 ```
 
-`check` runs TypeScript, Oxlint, Node's built-in physics tests and the production build. Browser tests exercise both languages, the controls, charging/discharging, audio A/B, mobile layout and reduced motion. They also render the production audio processor in `OfflineAudioContext` and compare its measured amplitude/phase with the mathematical response. The recorded-sample tests process the first three seconds of the original F2 recording, rather than the arranged riff, at unchanged gain. The default high-pass must reduce the mean-square level by more than 20 dB. A separate test retains the 10 kΩ / 47 nF low-pass preset: four measurement high-pass stages at 2 kHz weight the result toward treble without imposing a sharp band boundary. The weighted mean-square level fell by about 16.4 dB in the verified run; that test requires a reduction greater than 12 dB. These metrics describe that recording and those measurement methods.
+`check` runs TypeScript, Oxlint, Node's built-in physics tests and the production build. Browser tests exercise both languages, the controls, charging/discharging, audio A/B, mobile layout and reduced motion. The tests compare both filter implementations sample by sample with stereo input, changing coefficients, bypass ramps and a silent tail. They also render the production audio processor in `OfflineAudioContext` and compare its measured amplitude/phase with the mathematical response. The recorded-sample tests process the first three seconds of the original F2 recording, rather than the arranged riff, at unchanged gain. The default high-pass must reduce the mean-square level by more than 20 dB. A separate test retains the 10 kΩ / 47 nF low-pass preset: four measurement high-pass stages at 2 kHz weight the result toward treble without imposing a sharp band boundary. The weighted mean-square level fell by about 16.4 dB in the verified run; that test requires a reduction greater than 12 dB. These metrics describe that recording and those measurement methods.
 
 ## Implementation
 
@@ -66,6 +67,7 @@ npm run test:e2e
 | `src/Circuit.tsx`, `src/Knob.tsx`, `src/Plot.tsx` | Schematic, rotary control and SVG plots |
 | `src/Explanation.tsx` | Equations, numerical substitutions and explanations |
 | `src/audio.ts`, `public/rc-processor.js` | Recorded riff, Web Audio lifecycle and processor |
+| `src/filter.rs` | Rust filter for standard Web Audio blocks |
 | `tests/physics.test.ts`, `tests/browser/` | Numeric and browser verification |
 | `docs/` | Report, derivations, assignment summary and references |
 

@@ -56,6 +56,33 @@ function makeNoise(context: BaseAudioContext): AudioBuffer {
   return buffer
 }
 
+async function createFilter(context: AudioContext): Promise<AudioWorkletNode> {
+  const base = import.meta.env.BASE_URL
+  const [module] = await Promise.all([
+    loadFilter(),
+    context.audioWorklet.addModule(`${base}rc-processor.js`),
+  ])
+  const options = { outputChannelCount: [1] }
+  if (module) {
+    try {
+      return new AudioWorkletNode(context, 'rc-highpass', { ...options, processorOptions: { module } })
+    } catch (error) {
+      // Some engines cannot clone a compiled module into a worklet.
+      if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error
+    }
+  }
+  return new AudioWorkletNode(context, 'rc-highpass', options)
+}
+
+async function loadFilter() {
+  try {
+    const response = await fetch(`${import.meta.env.BASE_URL}filter.wasm`, { signal: AbortSignal.timeout(2500) })
+    if (response.ok) return await WebAssembly.compile(await response.arrayBuffer())
+  } catch {
+    // The local JS implementation also works if Wasm is blocked or slow to load.
+  }
+}
+
 export class AudioEngine {
   private context: AudioContext
   private processor: AudioWorkletNode
@@ -83,8 +110,7 @@ export class AudioEngine {
       audioCoefficients({ resistance: 10000, capacitance: 1e-9 }, context.sampleRate)
       if (context.sampleRate <= 40000) throw new Error('Audio requires a sample rate above 40 kHz.')
       await resumeAudio(context)
-      await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}rc-processor.js`)
-      const processor = new AudioWorkletNode(context, 'rc-highpass', { outputChannelCount: [1] })
+      const processor = await createFilter(context)
       return new AudioEngine(context, processor, settings)
     } catch (cause) {
       void context.close().catch(error => console.warn('Audio context cleanup failed.', error))

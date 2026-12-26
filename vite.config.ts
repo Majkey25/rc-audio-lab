@@ -1,8 +1,7 @@
-import react from '@vitejs/plugin-react'
+import solid from '@solidjs/vite-plugin'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
 export default defineConfig({
   base: '/rc-audio-lab/',
-  plugins: [react()],
+  plugins: [solid()],
 })

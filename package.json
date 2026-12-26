@@ -6,8 +6,9 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build:wasm": "rustc src/filter.rs --edition 2024 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=3 -C strip=symbols -o public/filter.wasm",
+    "dev": "npm run build:wasm && vite",
+    "build": "npm run build:wasm && tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "node --test tests/physics.test.ts",
     "test:e2e": "playwright test",
@@ -16,15 +17,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@solidjs/vite-plugin": "3.0.1",
     "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
     "oxlint": "^1.94.0",
     "typescript": "~6.0.3",
     "vite": "^8.3.8"

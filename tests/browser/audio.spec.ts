@@ -10,7 +10,9 @@ async function measureTone(page: import('@playwright/test').Page, circuit: { res
   return page.evaluate(async ({ b0, b1, a1, frequency, rate }) => {
     const ctx = new OfflineAudioContext(1, rate, rate)
     await ctx.audioWorklet.addModule(new URL('rc-processor.js', location.href).href)
-    const node = new AudioWorkletNode(ctx, 'rc-highpass', { outputChannelCount: [1] })
+    const module = await WebAssembly.compileStreaming(fetch('filter.wasm'))
+    const node = new AudioWorkletNode(ctx, 'rc-highpass', { outputChannelCount: [1], processorOptions: { module } })
+    const backend = new Promise<string>(resolve => { node.port.onmessage = event => resolve(event.data) })
     node.parameters.get('b0')!.value = b0
     node.parameters.get('b1')!.value = b1
     node.parameters.get('a1')!.value = a1
@@ -24,7 +26,7 @@ async function measureTone(page: import('@playwright/test').Page, circuit: { res
       ss += s * s; cc += c * c; sc += s * c; ys += output[n] * s; yc += output[n] * c
     }
     const det = ss * cc - sc * sc, a = (ys * cc - yc * sc) / det, b = (yc * ss - ys * sc) / det
-    return { magnitude: Math.hypot(a, b) / .5, phase: Math.atan2(b, a) }
+    return { backend: await backend, magnitude: Math.hypot(a, b) / .5, phase: Math.atan2(b, a) }
   }, { b0, b1, a1, frequency, rate: RATE })
 }
 
@@ -35,10 +37,69 @@ test('production AudioWorklet matches analytic DSP for both taps', async ({ page
     for (const frequency of [41.2, cutoff(circuit), 5000]) {
       const actual = await measureTone(page, circuit, tap, frequency)
       const expected = digitalResponse(circuit, frequency, RATE, tap)
+      expect(actual.backend).toBe('wasm')
       expect(actual.magnitude).toBeCloseTo(expected.magnitude, 4)
       expect(actual.phase).toBeCloseTo(expected.phase!, 4)
     }
   }
+})
+
+test('Wasm and JS agree across channels, parameter ramps, bypass and silent tails', async ({ page }) => {
+  await page.goto('./')
+  const result = await page.evaluate(async () => {
+    const module = await WebAssembly.compileStreaming(fetch('filter.wasm'))
+    async function render(useWasm: boolean) {
+      const ctx = new OfflineAudioContext(2, 8192, 48000)
+      await ctx.audioWorklet.addModule('rc-processor.js')
+      const filter = new AudioWorkletNode(ctx, 'rc-highpass', {
+        outputChannelCount: [2], processorOptions: useWasm ? { module } : {},
+      })
+      const backend = new Promise<string>(resolve => { filter.port.onmessage = event => resolve(event.data) })
+      for (const [name, value] of Object.entries({ b0: .4, b1: .4, a1: -.2, mix: 0 })) {
+        const param = filter.parameters.get(name)!
+        param.setValueAtTime(param.value, 0)
+        param.linearRampToValueAtTime(value, .04)
+      }
+      filter.parameters.get('mix')!.setTargetAtTime(1, .06, .01)
+      const buffer = ctx.createBuffer(2, 6500, 48000)
+      for (const channel of [0, 1]) {
+        const input = buffer.getChannelData(channel)
+        for (let i = 0; i < input.length; i++) input[i] = Math.sin(i * (channel ? .02 : .37)) * .4
+      }
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.connect(filter).connect(ctx.destination)
+      source.start()
+      const output = await ctx.startRendering()
+      return { output, backend: await backend }
+    }
+    const wasm = await render(true), js = await render(false)
+    let peakError = 0
+    for (const channel of [0, 1]) {
+      const a = wasm.output.getChannelData(channel), b = js.output.getChannelData(channel)
+      for (let i = 0; i < a.length; i++) peakError = Math.max(peakError, Math.abs(a[i] - b[i]))
+    }
+    return { wasm: wasm.backend, js: js.backend, peakError }
+  })
+  expect(result.wasm).toBe('wasm')
+  expect(result.js).toBe('js')
+  expect(result.peakError).toBeLessThan(1e-7)
+})
+
+test('the app can still play when the Wasm file is unavailable', async ({ page }) => {
+  let requests = 0
+  await page.route('**/filter.wasm', route => {
+    requests++
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Switch to English' }).click()
+  await page.getByRole('combobox', { name: 'Sound', exact: true }).selectOption('noise')
+  await page.getByRole('button', { name: '▶ Start audio' }).click()
+  await expect(page.getByTestId('measured-response')).toBeVisible()
+  expect(requests).toBe(1)
+  await page.getByRole('button', { name: 'Stop audio' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('bypass passes the input through untouched', async ({ page }) => {
