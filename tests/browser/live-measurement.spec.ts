@@ -72,3 +72,34 @@ test('only the visible frequency plot samples the running audio', async ({ page 
   expect(await reads()).toBe(0)
   await expect(curve).toHaveCount(0)
 })
+
+test('spectrum updates preserve the plotted paths and selected legend text', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Switch to English' }).click()
+  await page.getByRole('combobox', { name: 'Sound', exact: true }).selectOption('noise')
+  await page.getByRole('button', { name: '▶ Start audio' }).click()
+  const curve = page.getByTestId('measured-response')
+  await expect(curve).toBeVisible({ timeout: 15000 })
+  const plot = page.locator('figure').filter({ has: curve })
+  const before = await plot.evaluateHandle(figure => {
+    const nodes = [...figure.querySelectorAll('svg path, .legend > span')]
+    const range = document.createRange()
+    range.selectNodeContents(figure.querySelector('.legend > span')!)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return { nodes, d: figure.querySelector('[data-testid="measured-response"]')!.getAttribute('d') }
+  })
+  // Wait for a real change in the measured spectrum, independent of the display refresh rate.
+  await expect.poll(() => curve.getAttribute('d')).not.toBe(await before.evaluate(snapshot => snapshot.d))
+  expect(await before.evaluate(({ nodes }) => ({
+    retained: nodes.filter(node => node.isConnected).length,
+    selection: window.getSelection()?.toString(),
+  }))).toEqual({ retained: 6, selection: 'Ideal RC' })
+  await page.getByRole('button', { name: 'Přepnout do češtiny' }).click()
+  await expect(plot.locator('.legend > span')).toHaveText([
+    'Ideální RC', 'Digitální filtr', 'Odhad ze spekter',
+  ])
+  await page.getByRole('button', { name: 'Zastavit zvuk' }).click()
+  await expect(curve).toHaveCount(0)
+})

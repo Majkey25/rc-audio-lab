@@ -1,4 +1,4 @@
-import { createSignal, createMemo } from 'solid-js'
+import { createSignal, createMemo, For } from 'solid-js'
 import { format } from './physics'
 import type { Translator } from './ui'
 
@@ -79,9 +79,12 @@ export function Plot(props: Props) {
         <text x={x(tick)} y={height - bottom + 17} text-anchor="middle">{props.log && tick >= 1000 ? `${format(tick / 1000)}k` : format(tick)}</text>
       </g>)}
       {props.yTicks.map(tick => <g><line class="gridline" x1={left} y1={y(tick)} x2={width - right} y2={y(tick)} /><text x={left - 12} y={y(tick) + 4} text-anchor="end">{format(tick)}</text></g>)}
-      {props.traces.map(trace => <path data-testid={trace.id}
-        d={trace.points.map(([px, py, breakBefore], i) => `${!i || breakBefore ? 'M' : 'L'}${x(px).toFixed(2)},${y(py).toFixed(2)}`).join(' ')}
-        fill="none" stroke={trace.color} stroke-width="2.3" stroke-dasharray={trace.dashed ? '6 4' : undefined} />)}
+      {/* Series keep their slots across new samples, tap changes and translations. */}
+      <For each={props.traces} keyed={false}>{trace =>
+        <path data-testid={trace().id}
+          d={trace().points.map(([px, py, breakBefore], i) => `${!i || breakBefore ? 'M' : 'L'}${x(px).toFixed(2)},${y(py).toFixed(2)}`).join(' ')}
+          fill="none" stroke={trace().color} stroke-width="2.3" stroke-dasharray={trace().dashed ? '6 4' : undefined} />
+      }</For>
       {props.marker !== undefined && props.marker >= props.xDomain[0] && props.marker <= props.xDomain[1] && <g>
         <line class="marker" x1={x(props.marker!)} x2={x(props.marker!)} y1={top()} y2={height - bottom} />
         <text class="marker-label" x={x(props.marker!)} y={top() / 2} text-anchor="middle">{props.markerLabel}</text>
@@ -92,7 +95,11 @@ export function Plot(props: Props) {
       <text transform={`translate(17 ${height / 2}) rotate(-90)`} text-anchor="middle">{props.yLabel}</text>
     </svg>
     <figcaption>
-      <span class="legend">{props.traces.map(trace => <span><i style={{ 'border-color': trace.color, 'border-top-style': trace.dashed ? 'dashed' : 'solid' }} />{trace.name}</span>)}</span>
+      <span class="legend">
+        <For each={props.traces} keyed={false}>{trace =>
+          <span><i style={{ 'border-color': trace().color, 'border-top-style': trace().dashed ? 'dashed' : 'solid' }} />{trace().name}</span>
+        }</For>
+      </span>
       <span class="plot-readout">{readout() ?? hint()}</span>
     </figcaption>
   </figure>
