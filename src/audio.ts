@@ -199,15 +199,17 @@ export class AudioEngine {
     const timer = setInterval(() => {
       dry.getFloatFrequencyData(dryBins)
       wet.getFloatFrequencyData(wetBins)
-      const frequencies: number[] = [], gainDb: number[] = []
+      // Compact behind the read cursor. Both analysers refill these buffers on the next tick.
+      let count = 0
       for (let bin = 1; bin < dryBins.length; bin++) {
         const frequency = bin * binWidth
         if (frequency < 20 || frequency > 20000) continue
         if (!Number.isFinite(dryBins[bin]) || !Number.isFinite(wetBins[bin]) || dryBins[bin] < floorDb) continue
-        frequencies.push(frequency)
-        gainDb.push(wetBins[bin] - dryBins[bin])
+        wetBins[count] = wetBins[bin] - dryBins[bin]
+        dryBins[count] = frequency
+        count++
       }
-      report({ frequencies: Float32Array.from(frequencies), gainDb: Float32Array.from(gainDb) })
+      report({ frequencies: dryBins.slice(0, count), gainDb: wetBins.slice(0, count) })
     }, 120)
     const stop = () => {
       clearInterval(timer)
